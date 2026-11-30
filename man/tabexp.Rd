@@ -2,12 +2,12 @@
 % Please edit documentation in R/tabexp.R
 \name{tabexp}
 \alias{tabexp}
-\title{Author : bruno.schoumaker-uclouvain.be
-Compute events and exposure by years before survey (YBS)}
+\title{Compute events and exposure by years before survey or calendar years}
 \usage{
 tabexp(
   data = NULL,
-  ybs_max = 40,
+  period = c("ybs", "cy"),
+  period_max = 40,
   age_bins = seq(10, 50, by = 5),
   birth_vars = NULL,
   id_var = "caseid",
@@ -21,11 +21,17 @@ tabexp(
 \arguments{
 \item{data}{A data.frame or data.table.}
 
-\item{ybs_max}{Maximum years before survey.}
+\item{period}{Type of reference period: \code{"ybs"} (years before survey)
+or \code{"cy"} (calendar years). Defaults to \code{"ybs"}.}
 
-\item{age_bins}{Age group breaks.}
+\item{period_max}{Maximum number of years in the observation window.
+In \code{"ybs"} mode, this is the maximum number of years before interview.
+In \code{"cy"} mode, this is the number of complete calendar years.}
 
-\item{birth_vars}{Names of birth date variables.}
+\item{age_bins}{Numeric vector defining age group boundaries.}
+
+\item{birth_vars}{Names of birth date variables. If NULL, variables
+matching the pattern \code{b3_XX} are identified automatically.}
 
 \item{id_var}{Individual identifier variable.}
 
@@ -35,17 +41,43 @@ tabexp(
 
 \item{weight_var}{Sampling weight variable.}
 
-\item{adjustment_var}{Adjustment factor variable.
-Use NULL if unavailable.}
+\item{adjustment_var}{Adjustment factor variable. Defaults to
+\code{"awfactt"}. Use NULL if unavailable.}
 
-\item{weight_scale}{Divisor applied to sampling weights.
-Defaults to 1e6 (DHS convention).}
+\item{weight_scale}{Divisor applied to sampling weights (default 1e6).}
 }
 \value{
-A data.table with YBS, age_group, events,
-exposure_py and mid_year.
+A data.table with the following columns:
+\describe{
+\item{period}{Reference period (years before survey or calendar year).}
+\item{period_type}{Type of period: \code{"ybs"} or \code{"cy"}.}
+\item{ybs}{Years before survey; NA in calendar-year mode.}
+\item{cy}{Calendar year; NA in years-before-survey mode.}
+\item{age_group}{Age group.}
+\item{events}{Weighted number of births.}
+\item{exposure_py}{Weighted person-years of exposure.}
+\item{mid_year}{Midpoint of the reference period, expressed as a
+calendar year.}
+}
+
+In calendar-year mode, the result also has a
+\code{last_complete_year} attribute containing the last complete calendar
+year common to all respondents.
 }
 \description{
-Computes births and person-year exposure by age group
-and years before survey using person-period intervals.
+Computes births and person-year exposure by age group and reference
+period. Two types of reference periods are available:
+}
+\details{
+\itemize{
+\item \code{"ybs"}: years before survey, using each respondent's interview date
+as the reference date.
+\item \code{"cy"}: calendar years, using a common observation window based on
+the earliest interview date in the dataset.
+}
+
+In calendar-year mode, exposure is counted from the latest of the
+respondent's date of birth and the beginning of the observation window,
+up to the earliest of the respondent's interview date and the end of
+the observation window.
 }

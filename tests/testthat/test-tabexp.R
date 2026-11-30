@@ -13,10 +13,10 @@ test_that("tabexp returns the expected columns", {
 
   result <- tabexp(data_test)
 
-  expect_named(
-    result,
-    c("YBS", "age_group", "events", "exposure_py", "mid_year")
-  )
+  expect_named(result, c(
+    "period", "period_type", "ybs", "cy",
+    "age_group", "events", "exposure_py", "mid_year"
+  ))
 
   expect_s3_class(result, "data.table")
   expect_true(nrow(result) > 0)
@@ -210,7 +210,7 @@ test_that("tabexp allocates births and exposure to the correct age groups", {
 
 
 
-test_that("tabexp respects ybs_max", {
+test_that("tabexp respects period_max", {
 
   data_test <- data.frame(
     caseid = "A",
@@ -224,10 +224,10 @@ test_that("tabexp respects ybs_max", {
 
   result <- tabexp(
     data_test,
-    ybs_max = 5
+    period_max = 5
   )
 
-  expect_true(all(result$YBS <= 5))
+  expect_true(all(result$ybs <= 5))
   expect_equal(sum(result$exposure_py), 5)
 })
 

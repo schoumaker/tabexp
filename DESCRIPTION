@@ -1,6 +1,6 @@
 Package: tabexp
 Title: Creating a Table of Births and Exposure from a DHS-like Birth History
-Version: 0.1.1
+Version: 0.2.0
 Authors@R: 
     person("Bruno", "Schoumaker", , "bruno.schoumaker@uclouvain.be", role = c("aut", "cre"))
 Description: tabexp creates a table of births and exposure from a DHS-like birth history. By default, it uses the variable names of the DHS. Weights and all-women factors are used. The resulting table can be used to calculate age-specific fertility rates (ASFRs).
