@@ -1,69 +1,136 @@
-#' Compute events and exposure  by years before survey (YBS)
-#' from DHS-like data using person-period file logic.
+#' Author : bruno.schoumaker-uclouvain.be
+#' Compute events and exposure by years before survey (YBS)
+#'
+#' Computes births and person-year exposure by age group
+#' and years before survey using person-period intervals.
 #'
 #' @import data.table
-#' @importFrom haven read_dta zap_label zap_labels
-#' @param data A data.frame or data.table with DHS variables.
-#' @param ybs_max Maximum years before survey to include.
+#' @param data A data.frame or data.table.
+#' @param ybs_max Maximum years before survey.
 #' @param age_bins Age group breaks.
-#' @param birth_vars Names of birth date variables (e.g., b3_01 to b3_20).
-#' @param default_vars Names of essential variables (e.g., v011, v008, v005).
+#' @param birth_vars Names of birth date variables.
+#' @param id_var Individual identifier variable.
+#' @param dob_var Date of birth variable (CMC).
+#' @param interview_var Interview date variable (CMC).
+#' @param weight_var Sampling weight variable.
+#' @param adjustment_var Adjustment factor variable.
+#'   Use NULL if unavailable.
+#' @param weight_scale Divisor applied to sampling weights.
+#'   Defaults to 1e6 (DHS convention).
 #'
-#' @return A data.table with YBS, age group, events, exposure, and mid-period year.
+#' @return A data.table with YBS, age_group, events,
+#'   exposure_py and mid_year.
+#'
 #' @export
 
 tabexp <- function(data = NULL,
                    ybs_max = 40,
                    age_bins = seq(10, 50, by = 5),
                    birth_vars = NULL,
-                   default_vars = c("caseid", "v011", "v008", "v005", "awfactt")) {
+                   id_var = "caseid",
+                   dob_var = "v011",
+                   interview_var = "v008",
+                   weight_var = "v005",
+                   adjustment_var = "awfactt",
+                   weight_scale = 1e6) {
 
-  library(data.table)
-  library(haven)
+  # --- Load and copy data --------------------------------------------
 
-  # --- Load data ------------------------------------------------------------
+  raw <- data.table::copy(data.table::as.data.table(data))
 
-  raw <- as.data.table(data)
+  # --- Check variables -----------------------------------------------
 
-  raw[, weight := as.numeric(haven::zap_label(v005)) / 1e6]
+  required_vars <- c(id_var, dob_var, interview_var, weight_var)
 
-  # Ensure awfactt exists
-  if (!"awfactt" %in% names(raw)) {
-    warning("`awfactt` not found in data. Defaulting to 100 (i.e., no adjustment for subsampling).")
-    raw[, awfactt := 100]
-  } else {
-    message("Using `awfactt` to adjust for subsampling (weighted exposure = weight * awfactt / 100).")
+  missing_vars <- setdiff(required_vars, names(raw))
+
+  if (length(missing_vars) > 0) {
+    stop("Missing required variables: ",
+         paste(missing_vars, collapse = ", "))
   }
 
-  raw[, awfactt := as.numeric(haven::zap_label(awfactt))]
+  if (length(weight_scale) != 1 ||
+      !is.numeric(weight_scale) ||
+      !is.finite(weight_scale) ||
+      weight_scale <= 0) {
+    stop("`weight_scale` must be a positive numeric value.")
+  }
 
-  # --- Identify birth variables --------------------------------------------
+  # --- Identify birth variables --------------------------------------
 
   if (is.null(birth_vars)) {
     birth_vars <- grep("^b3_[0-9]{2}$", names(raw), value = TRUE)
-  } else {
-    birth_vars <- intersect(birth_vars, names(raw))
+  }
+
+  missing_birth_vars <- setdiff(birth_vars, names(raw))
+
+  if (length(missing_birth_vars) > 0) {
+    stop("Missing birth variables: ",
+         paste(missing_birth_vars, collapse = ", "))
   }
 
   if (length(birth_vars) == 0) {
-    stop("No valid birth history variables found.")
+    stop("No birth history variables found.")
   }
 
-  # --- Create exposure intervals -------------------------------------------
+  # --- Standardize variable names internally -------------------------
+
+  raw[, caseid := get(id_var)]
+  raw[, v011 := as.numeric(haven::zap_labels(get(dob_var)))]
+  raw[, v008 := as.numeric(haven::zap_labels(get(interview_var)))]
+
+  raw[, weight := as.numeric(haven::zap_labels(get(weight_var))) /
+        weight_scale]
+
+
+  # --- Adjustment factor ---------------------------------------------
+
+  if (is.null(adjustment_var)) {
+
+    raw[, awfactt := 100]
+
+  } else if (adjustment_var %in% names(raw)) {
+
+    raw[, awfactt := as.numeric(
+      haven::zap_labels(get(adjustment_var))
+    )]
+
+  } else {
+
+    raw[, awfactt := 100]
+
+  }
+
+
+  # --- Create exposure intervals -------------------------------------
 
   split_periods <- raw[, {
 
     age_at_interview <- v008 - v011
     max_months <- min(age_at_interview, ybs_max * 12)
 
+    # Beginning of the observation period
+    period_start <- v008 - max_months
+
+    # Annual cutpoints
+    year_cutpoints <- if (max_months >= 12) {
+      v008 - seq(12, max_months, by = 12)
+    } else {
+      numeric(0)
+    }
+
+    # Five-year age cutpoints
+    age_cutpoints <- v011 + seq(0, age_at_interview, by = 60)
+
+    # Combine cutpoints and enforce the YBS limit
     cutpoints <- sort(unique(c(
-      v008 - seq(12, max_months, by = 12),
-      v011 + seq(0, age_at_interview, by = 60)
+      period_start,
+      year_cutpoints,
+      age_cutpoints
     )))
 
     cutpoints <- cutpoints[
-      cutpoints >= v011 &
-        cutpoints < v008
+      cutpoints >= period_start & cutpoints < v008
     ]
 
     start_cmc <- cutpoints
@@ -79,8 +146,6 @@ tabexp <- function(data = NULL,
         breaks = age_bins,
         right = FALSE
       ),
-      caseid = caseid,
-      v005 = v005,
       weight = weight,
       v011 = v011,
       v008 = v008,
@@ -89,10 +154,12 @@ tabexp <- function(data = NULL,
 
   }, by = caseid]
 
-  # --- Birth histories ------------------------------------------------------
 
-  births_long <- melt(
-    raw,
+
+  # --- Birth histories -----------------------------------------------
+
+  births_long <- data.table::melt(
+    raw[, c("caseid", birth_vars), with = FALSE],
     id.vars = "caseid",
     measure.vars = birth_vars,
     variable.name = "birth_order",
@@ -105,7 +172,7 @@ tabexp <- function(data = NULL,
     end = birth_cmc
   )]
 
-  # --- Match births to intervals -------------------------------------------
+  # --- Match births to intervals -------------------------------------
 
   intervals <- split_periods[
     ,
@@ -118,34 +185,26 @@ tabexp <- function(data = NULL,
     )
   ]
 
-  setkey(intervals, caseid, start, end)
+  data.table::setkey(intervals, caseid, start, end)
 
-  events <- foverlaps(
+  data.table::setkey(births_long, caseid, start, end)
+
+  events <- data.table::foverlaps(
     births_long,
     intervals,
-    by.x = c("caseid", "start", "end"),
     nomatch = 0
   )
 
+  # Count births by interval
   birth_counts <- events[
     ,
     .(births = .N),
-    by = .(
-      caseid,
-      start,
-      age_group,
-      YBS
-    )
+    by = .(caseid, start, age_group, YBS)
   ]
 
-  setnames(birth_counts, "start", "start_cmc")
+  data.table::setnames(birth_counts, "start", "start_cmc")
 
-  split_periods <- split_periods[
-    ,
-    .SD,
-    .SDcols = !duplicated(names(split_periods))
-  ]
-
+  # Merge birth counts with exposure intervals
   split_periods <- merge(
     split_periods,
     birth_counts,
@@ -155,21 +214,23 @@ tabexp <- function(data = NULL,
 
   split_periods[is.na(births), births := 0]
 
-  # --- Exposure and weighted events ----------------------------------------
+  # --- Exposure and weighted events ----------------------------------
 
-  split_periods[, duration := (end_cmc - start_cmc + 1) / 12]
+  split_periods[, duration :=
+                  (end_cmc - start_cmc + 1) / 12]
 
   split_periods[is.na(awfactt), awfactt := 100]
 
-  split_periods[, py := duration * weight * awfactt / 100]
+  split_periods[, py :=
+                  duration * weight * awfactt / 100]
 
   split_periods[, events := births * weight]
 
   split_periods <- split_periods[!is.na(age_group)]
 
-  # --- Aggregate ------------------------------------------------------------
+  # --- Aggregate -----------------------------------------------------
 
-  agg_table_ybs_age <- split_periods[
+  agg_table <- split_periods[
     ,
     .(
       births = sum(births, na.rm = TRUE),
@@ -179,26 +240,19 @@ tabexp <- function(data = NULL,
     by = .(YBS, age_group)
   ][order(YBS, age_group)]
 
-  # --- Mid-year -------------------------------------------------------------
+  # --- Mid-year ------------------------------------------------------
 
   mean_v008 <- mean(raw$v008, na.rm = TRUE)
 
-  agg_table_ybs_age[
-    ,
-    mid_cmc := mean_v008 - (YBS * 12 + 6)
-  ]
+  agg_table[, mid_cmc :=
+              mean_v008 - (YBS * 12 + 6)]
 
-  agg_table_ybs_age[
-    ,
-    mid_year := round(1900 + mid_cmc / 12, 1)
-  ]
+  agg_table[, mid_year :=
+              round(1900 + mid_cmc / 12, 1)]
 
-  agg_table_ybs_age[
-    ,
-    ASFR := events / exposure_py
-  ]
+  # --- Final result --------------------------------------------------
 
-  result <- agg_table_ybs_age[
+  result <- agg_table[
     ,
     .(
       YBS,
@@ -209,7 +263,5 @@ tabexp <- function(data = NULL,
     )
   ]
 
-  result <- haven::zap_labels(result)
-
-  return(result)
+  haven::zap_labels(result)
 }

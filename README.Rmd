@@ -13,71 +13,21 @@ knitr::opts_chunk$set(
 )
 ```
 
----
-title: "tabexp"
-output: github_document
----
-
 # tabexp
 
-`tabexp` is an R package for fertility estimation using exact exposure methods. The goal of `tabexp` is to create a table of births and exposure from a DHS-like birth history. It uses the same structure as the individual recode data file in DHS. You can use a data frame or a data table in R, or directly call a DHS Stata file from R.
+<!-- badges: start -->
+<!-- badges: end -->
 
-
-The package was developed to reproduce and extend the logic of Stata's `tabexp.ado` and related fertility estimation procedures.
+The goal of tabexp is to ...
 
 ## Installation
 
-Install the development version from GitHub:
+You can install the development version of tabexp from [GitHub](https://github.com/) with:
 
-```r
-# install.packages("remotes")
-remotes::install_github("schoumaker/tabexp")
+``` r
+# install.packages("pak")
+pak::pak("schoumaker/tabexp")
 ```
-
-## Main features
-
-- Exact exposure calculations
-- Age-specific fertility rates (ASFR)
-- Total fertility rates (TFR)
-- Replication of Stata `tabexp` procedures
-
-## Example
-
-Load the package:
-
-```r
-library(tabexp)
-```
-
-Example fertility calculation:
-
-```r
-# hypothetical example
-result <- tabexp(
-  data = births_data,
-  age = "age",
-  birth = "birth"
-)
-
-result
-```
-
-## Comparison with Stata
-
-The package aims to closely reproduce the behavior of:
-
-```stata
-tabexp
-```
-
-while providing a fully R-based workflow.
-
-## Author
-
-Bruno Schoumaker
-
-## License
-
 
 ## Example
 
@@ -85,6 +35,21 @@ This is a basic example which shows you how to solve a common problem:
 
 ```{r example}
 library(tabexp)
-tabexp(data = AMIR54FL)
+## basic example code
 ```
 
+What is special about using `README.Rmd` instead of just `README.md`? You can include R chunks like so:
+
+```{r cars}
+summary(cars)
+```
+
+You'll still need to render `README.Rmd` regularly, to keep `README.md` up-to-date. `devtools::build_readme()` is handy for this.
+
+You can also embed plots, for example:
+
+```{r pressure, echo = FALSE}
+plot(pressure)
+```
+
+In that case, don't forget to commit and push the resulting figure files, so they display on GitHub and CRAN.

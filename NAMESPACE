@@ -2,6 +2,3 @@
 
 export(tabexp)
 import(data.table)
-importFrom(haven,read_dta)
-importFrom(haven,zap_label)
-importFrom(haven,zap_labels)

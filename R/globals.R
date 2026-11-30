@@ -1,0 +1,19 @@
+utils::globalVariables(c(
+  ".",
+  "caseid",
+  "v011",
+  "v008",
+  "weight",
+  "awfactt",
+  "birth_cmc",
+  "age_group",
+  "YBS",
+  "start",
+  "end",
+  "births",
+  "duration",
+  "py",
+  "mid_cmc",
+  "mid_year",
+  "exposure_py"
+))

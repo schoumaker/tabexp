@@ -2,32 +2,50 @@
 % Please edit documentation in R/tabexp.R
 \name{tabexp}
 \alias{tabexp}
-\title{Compute events and exposure  by years before survey (YBS)
-from DHS-like data using person-period file logic.}
+\title{Author : bruno.schoumaker-uclouvain.be
+Compute events and exposure by years before survey (YBS)}
 \usage{
 tabexp(
   data = NULL,
   ybs_max = 40,
   age_bins = seq(10, 50, by = 5),
   birth_vars = NULL,
-  default_vars = c("caseid", "v011", "v008", "v005", "awfactt")
+  id_var = "caseid",
+  dob_var = "v011",
+  interview_var = "v008",
+  weight_var = "v005",
+  adjustment_var = "awfactt",
+  weight_scale = 1e+06
 )
 }
 \arguments{
-\item{data}{A data.frame or data.table with DHS variables.}
+\item{data}{A data.frame or data.table.}
 
-\item{ybs_max}{Maximum years before survey to include.}
+\item{ybs_max}{Maximum years before survey.}
 
 \item{age_bins}{Age group breaks.}
 
-\item{birth_vars}{Names of birth date variables (e.g., b3_01 to b3_20).}
+\item{birth_vars}{Names of birth date variables.}
 
-\item{default_vars}{Names of essential variables (e.g., v011, v008, v005).}
+\item{id_var}{Individual identifier variable.}
+
+\item{dob_var}{Date of birth variable (CMC).}
+
+\item{interview_var}{Interview date variable (CMC).}
+
+\item{weight_var}{Sampling weight variable.}
+
+\item{adjustment_var}{Adjustment factor variable.
+Use NULL if unavailable.}
+
+\item{weight_scale}{Divisor applied to sampling weights.
+Defaults to 1e6 (DHS convention).}
 }
 \value{
-A data.table with YBS, age group, events, exposure, and mid-period year.
+A data.table with YBS, age_group, events,
+exposure_py and mid_year.
 }
 \description{
-Compute events and exposure  by years before survey (YBS)
-from DHS-like data using person-period file logic.
+Computes births and person-year exposure by age group
+and years before survey using person-period intervals.
 }
