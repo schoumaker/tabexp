@@ -4,6 +4,14 @@ editor_options:
     wrap: 72
 ---
 
+# tabexp 0.3.0
+
+* Added the `by` argument to calculate events, exposure,
+  ASFR and TFR for combinations of categorical variables.
+* Improved handling of missing values in disaggregation variables.
+* Added tests for disaggregated calculations.
+
+
 # tabexp 0.2.0
 
 ## Breaking changes

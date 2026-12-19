@@ -1,58 +1,40 @@
-
 #' Compute events and exposure by years before survey or calendar years
 #'
 #' Computes births and person-year exposure by age group and reference
-#' period. Two types of reference periods are available:
+#' period. Optionally, results can be disaggregated by combinations of
+#' categorical variables.
 #'
-#' - `"ybs"`: years before survey, using each respondent's interview date
-#'   as the reference date.
-#' - `"cy"`: calendar years, using a common observation window based on
-#'   the earliest interview date in the dataset.
-#'
-#' In calendar-year mode, exposure is counted from the latest of the
-#' respondent's date of birth and the beginning of the observation window,
-#' up to the earliest of the respondent's interview date and the end of
-#' the observation window.
+#' Two types of reference periods are available:
+#' - "ybs": years before survey, using each respondent's interview date.
+#' - "cy": calendar years, using a common observation window based on the
+#'   earliest interview date in the dataset.
 #'
 #' @param data A data.frame or data.table.
-#' @param period Type of reference period: `"ybs"` (years before survey)
-#'   or `"cy"` (calendar years). Defaults to `"ybs"`.
+#' @param period Type of reference period: "ybs" or "cy". Defaults to "ybs".
 #' @param period_max Maximum number of years in the observation window.
-#'   In `"ybs"` mode, this is the maximum number of years before interview.
-#'   In `"cy"` mode, this is the number of complete calendar years.
 #' @param age_bins Numeric vector defining age group boundaries.
 #' @param birth_vars Names of birth date variables. If NULL, variables
-#'   matching the pattern `b3_XX` are identified automatically.
+#'   matching the pattern b3_XX are identified automatically.
 #' @param id_var Individual identifier variable.
 #' @param dob_var Date of birth variable (CMC).
 #' @param interview_var Interview date variable (CMC).
 #' @param weight_var Sampling weight variable.
-#' @param adjustment_var Adjustment factor variable. Defaults to
-#'   `"awfactt"`. Use NULL if unavailable.
+#' @param adjustment_var Adjustment factor variable. Defaults to "awfactt".
+#'   Use NULL if unavailable.
 #' @param weight_scale Divisor applied to sampling weights (default 1e6).
+#' @param by Character vector giving the categorical variables used for
+#'   disaggregation. Results are calculated for the observed combinations
+#'   of their modalities. If NULL (default), no disaggregation is performed.
 #'
-#' @return A data.table with the following columns:
-#'   \describe{
-#'     \item{period}{Reference period (years before survey or calendar year).}
-#'     \item{period_type}{Type of period: `"ybs"` or `"cy"`.}
-#'     \item{ybs}{Years before survey; NA in calendar-year mode.}
-#'     \item{cy}{Calendar year; NA in years-before-survey mode.}
-#'     \item{age_group}{Age group.}
-#'     \item{events}{Weighted number of births.}
-#'     \item{exposure_py}{Weighted person-years of exposure.}
-#'     \item{mid_year}{Midpoint of the reference period, expressed as a
-#'       calendar year.}
-#'   }
+#' @return A data.table with one row per period, age group and, when
+#'   requested, combination of disaggregation variables. It contains
+#'   events, exposure_py and mid_year, as well as period identifiers.
 #'
-#'   In calendar-year mode, the result also has a
-#'   `last_complete_year` attribute containing the last complete calendar
-#'   year common to all respondents.
+#'   In calendar-year mode, the result also has a last_complete_year
+#'   attribute.
 #'
 #' @import data.table
 #' @export
-
-
-
 tabexp <- function(data = NULL,
                    period = c("ybs", "cy"),
                    period_max = 40,
@@ -63,7 +45,8 @@ tabexp <- function(data = NULL,
                    interview_var = "v008",
                    weight_var = "v005",
                    adjustment_var = "awfactt",
-                   weight_scale = 1e6) {
+                   weight_scale = 1e6,
+                   by = NULL) {
 
   # --- Options and validation ----------------------------------------
 
@@ -92,13 +75,43 @@ tabexp <- function(data = NULL,
     stop("`age_bins` must contain at least two strictly increasing numeric values.")
   }
 
-  # --- Load and copy data --------------------------------------------
+  if (!is.null(by)) {
+    if (!is.character(by) || length(by) == 0 ||
+        anyNA(by) || any(!nzchar(by))) {
+      stop("`by` must be NULL or a character vector of variable names.")
+    }
 
-  raw <- data.table::copy(
-    data.table::as.data.table(data)
+    if (anyDuplicated(by)) {
+      stop("Variables in `by` must be unique.")
+    }
+  }
+
+  by_vars <- by
+
+  # These names are used internally by tabexp and cannot safely be used
+  # as disaggregation variables.
+  reserved_by_vars <- c(
+    "caseid", "v011", "v008", "weight", "awfactt",
+    "start", "end", "start_cmc", "end_cmc",
+    "birth_order", "birth_cmc",
+    "period", "age_group", "births", "events",
+    "exposure_py", "mid_year", "period_type",
+    "ybs", "cy", "duration", "py"
   )
 
-  # --- Check variables -----------------------------------------------
+  if (length(by_vars) > 0 &&
+      any(by_vars %in% reserved_by_vars)) {
+    stop(
+      "The following variables in `by` conflict with internal tabexp ",
+      "variables: ",
+      paste(intersect(by_vars, reserved_by_vars), collapse = ", "),
+      ". Please rename these variables or use their original DHS names."
+    )
+  }
+
+  # --- Check variables and retain only those needed ------------------
+
+  data_names <- names(data)
 
   required_vars <- c(
     id_var,
@@ -107,7 +120,7 @@ tabexp <- function(data = NULL,
     weight_var
   )
 
-  missing_vars <- setdiff(required_vars, names(raw))
+  missing_vars <- setdiff(required_vars, data_names)
 
   if (length(missing_vars) > 0) {
     stop(
@@ -116,17 +129,25 @@ tabexp <- function(data = NULL,
     )
   }
 
-  # --- Identify birth variables --------------------------------------
+  missing_by_vars <- setdiff(by_vars, data_names)
 
+  if (length(missing_by_vars) > 0) {
+    stop(
+      "Missing variables in `by`: ",
+      paste(missing_by_vars, collapse = ", ")
+    )
+  }
+
+  # Identify birth variables before subsetting the input data.
   if (is.null(birth_vars)) {
     birth_vars <- grep(
       "^b3_[0-9]{2}$",
-      names(raw),
+      data_names,
       value = TRUE
     )
   }
 
-  missing_birth_vars <- setdiff(birth_vars, names(raw))
+  missing_birth_vars <- setdiff(birth_vars, data_names)
 
   if (length(missing_birth_vars) > 0) {
     stop(
@@ -138,6 +159,22 @@ tabexp <- function(data = NULL,
   if (length(birth_vars) == 0) {
     stop("No birth history variables found.")
   }
+
+  # Keep only variables used by the calculation. The adjustment factor
+  # is optional: when absent, the function creates awfactt = 100.
+  needed_vars <- unique(c(
+    required_vars,
+    if (!is.null(adjustment_var) && adjustment_var %in% data_names) {
+      adjustment_var
+    },
+    birth_vars,
+    by_vars
+  ))
+
+  raw <- data.table::copy(
+    data.table::as.data.table(data)[, needed_vars, with = FALSE]
+  )
+
 
   # --- Standardize variable names internally -------------------------
 
@@ -154,6 +191,13 @@ tabexp <- function(data = NULL,
   raw[, weight :=
         as.numeric(haven::zap_labels(get(weight_var))) /
         weight_scale]
+
+  # Calculate the mean interview date before excluding missing
+  # disaggregation values. This keeps the ybs midpoint calculation
+  # independent of the selected disaggregation variables.
+  if (period == "ybs") {
+    mean_v008 <- mean(raw$v008, na.rm = TRUE)
+  }
 
   # --- Adjustment factor ---------------------------------------------
 
@@ -172,6 +216,7 @@ tabexp <- function(data = NULL,
     raw[, awfactt := 100]
 
   }
+
 
   # --- Define calendar-year reference window -------------------------
 
@@ -204,12 +249,25 @@ tabexp <- function(data = NULL,
 
   }
 
+
+  # --- Handle missing disaggregation values --------------------------
+
+  # A respondent is excluded if at least one requested disaggregation
+  # variable is missing. With by = NULL, the original sample is retained.
+  if (length(by_vars) > 0) {
+    raw <- raw[
+      stats::complete.cases(raw[, by_vars, with = FALSE])
+    ]
+  }
+
+
   # --- Create exposure intervals -------------------------------------
 
   if (period == "ybs") {
 
     # Years before survey
-    # Original implementation
+    # Original interval construction, with disaggregation variables
+    # carried along unchanged.
 
     split_periods <- raw[, {
 
@@ -253,24 +311,34 @@ tabexp <- function(data = NULL,
         v008 - 1
       )
 
-      .(
-        start_cmc = start_cmc,
-        end_cmc = end_cmc,
+      by_values <- if (length(by_vars) > 0) {
+        lapply(by_vars, function(v) .SD[[v]][1L])
+      } else {
+        list()
+      }
+      names(by_values) <- by_vars
 
-        period = as.integer(
-          floor((v008 - start_cmc - 1) / 12)
+      c(
+        list(
+          start_cmc = start_cmc,
+          end_cmc = end_cmc,
+
+          period = as.integer(
+            floor((v008 - start_cmc - 1) / 12)
+          ),
+
+          age_group = cut(
+            (start_cmc - v011) / 12,
+            breaks = age_bins,
+            right = FALSE
+          ),
+
+          weight = weight,
+          v011 = v011,
+          v008 = v008,
+          awfactt = awfactt
         ),
-
-        age_group = cut(
-          (start_cmc - v011) / 12,
-          breaks = age_bins,
-          right = FALSE
-        ),
-
-        weight = weight,
-        v011 = v011,
-        v008 = v008,
-        awfactt = awfactt
+        by_values
       )
 
     }, by = caseid]
@@ -336,24 +404,34 @@ tabexp <- function(data = NULL,
         period_end - 1
       )
 
-      .(
-        start_cmc = start_cmc,
-        end_cmc = end_cmc,
+      by_values <- if (length(by_vars) > 0) {
+        lapply(by_vars, function(v) .SD[[v]][1L])
+      } else {
+        list()
+      }
+      names(by_values) <- by_vars
 
-        period = as.integer(
-          floor((start_cmc - 1) / 12) + 1900
+      c(
+        list(
+          start_cmc = start_cmc,
+          end_cmc = end_cmc,
+
+          period = as.integer(
+            floor((start_cmc - 1) / 12) + 1900
+          ),
+
+          age_group = cut(
+            (start_cmc - v011) / 12,
+            breaks = age_bins,
+            right = FALSE
+          ),
+
+          weight = weight,
+          v011 = v011,
+          v008 = v008,
+          awfactt = awfactt
         ),
-
-        age_group = cut(
-          (start_cmc - v011) / 12,
-          breaks = age_bins,
-          right = FALSE
-        ),
-
-        weight = weight,
-        v011 = v011,
-        v008 = v008,
-        awfactt = awfactt
+        by_values
       )
 
     }, by = caseid]
@@ -383,19 +461,24 @@ tabexp <- function(data = NULL,
   )]
 
 
-
   # --- Match births to intervals -------------------------------------
 
-  intervals <- split_periods[
-    ,
-    .(
-      caseid,
-      start = start_cmc,
-      end = end_cmc,
-      age_group,
-      period
-    )
-  ]
+  interval_cols <- c(
+    "caseid",
+    "start_cmc",
+    "end_cmc",
+    "age_group",
+    "period",
+    by_vars
+  )
+
+  intervals <- split_periods[, ..interval_cols]
+
+  data.table::setnames(
+    intervals,
+    c("start_cmc", "end_cmc"),
+    c("start", "end")
+  )
 
   data.table::setkey(
     intervals,
@@ -417,11 +500,20 @@ tabexp <- function(data = NULL,
     nomatch = 0
   )
 
-  # Count births by interval
+
+  # Count births by interval and disaggregation combination
+  birth_group_vars <- c(
+    "caseid",
+    "start",
+    "age_group",
+    "period",
+    by_vars
+  )
+
   birth_counts <- events[
     ,
     .(births = .N),
-    by = .(caseid, start, age_group, period)
+    by = birth_group_vars
   ]
 
   data.table::setnames(
@@ -431,15 +523,18 @@ tabexp <- function(data = NULL,
   )
 
   # Merge birth counts with exposure intervals
+  merge_vars <- c(
+    "caseid",
+    "start_cmc",
+    "age_group",
+    "period",
+    by_vars
+  )
+
   split_periods <- merge(
     split_periods,
     birth_counts,
-    by = c(
-      "caseid",
-      "start_cmc",
-      "age_group",
-      "period"
-    ),
+    by = merge_vars,
     all.x = TRUE
   )
 
@@ -447,6 +542,7 @@ tabexp <- function(data = NULL,
     is.na(births),
     births := 0
   ]
+
 
   # --- Exposure and weighted events ----------------------------------
 
@@ -468,7 +564,14 @@ tabexp <- function(data = NULL,
     !is.na(age_group)
   ]
 
+
   # --- Aggregate -----------------------------------------------------
+
+  agg_vars <- c(
+    "period",
+    "age_group",
+    by_vars
+  )
 
   agg_table <- split_periods[
     ,
@@ -477,17 +580,18 @@ tabexp <- function(data = NULL,
       events = sum(events, na.rm = TRUE),
       exposure_py = sum(py, na.rm = TRUE)
     ),
-    by = .(period, age_group)
-  ][order(period, age_group)]
+    by = agg_vars
+  ]
+
+  data.table::setorderv(
+    agg_table,
+    c("period", "age_group", by_vars)
+  )
+
 
   # --- Mid-year ------------------------------------------------------
 
   if (period_type == "ybs") {
-
-    mean_v008 <- mean(
-      raw$v008,
-      na.rm = TRUE
-    )
 
     agg_table[, mid_year :=
                 round(
@@ -519,21 +623,23 @@ tabexp <- function(data = NULL,
 
   }
 
-
   # --- Final result --------------------------------------------------
+
+  result_vars <- c(
+    "period",
+    "period_type",
+    "ybs",
+    "cy",
+    "age_group",
+    by_vars,
+    "events",
+    "exposure_py",
+    "mid_year"
+  )
 
   result <- agg_table[
     ,
-    .(
-      period,
-      period_type,
-      ybs,
-      cy,
-      age_group,
-      events,
-      exposure_py,
-      mid_year
-    )
+    ..result_vars
   ]
 
   result <- haven::zap_labels(result)
@@ -542,6 +648,7 @@ tabexp <- function(data = NULL,
   if (period_type == "cy") {
     attr(result, "last_complete_year") <- last_complete_year
   }
+
 
   result
 }
